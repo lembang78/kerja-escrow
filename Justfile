@@ -28,6 +28,11 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- Frontend (single-page dApp) ---
+frontend: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ frontend · KerjaEscrow dApp · http://localhost:3000/{{NORMAL}}'
+    node frontend/server.mjs
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KerjaEscrow — freelance escrow on Cardano</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 0 16px 48px; max-width: 760px; margin-inline: auto; line-height: 1.5; }
+  header { padding: 24px 0 8px; }
+  h1 { font-size: 28px; margin: 0; }
+  h1 small { font-size: 14px; font-weight: 400; opacity: .7; }
+  .tagline { margin: 4px 0 0; opacity: .85; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid currentColor; font-size: 13px; font-weight: 600; }
+  .badge.paused { color: #b45309; }
+  .badge.live { color: #15803d; }
+  .badge.unknown { opacity: .6; }
+  .card { border: 1px solid #8885; border-radius: 12px; padding: 16px; margin: 16px 0; }
+  .status-big { font-size: 32px; font-weight: 800; letter-spacing: .02em; margin: 4px 0; }
+  .amount-big { font-size: 40px; font-weight: 800; margin: 0; }
+  .countdown { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row + .row { margin-top: 8px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 2px; }
+  input, select, button { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #8888; background: transparent; color: inherit; }
+  input, select { width: 100%; }
+  button { cursor: pointer; font-weight: 600; }
+  button.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .mono { font-family: ui-monospace, monospace; font-size: 13px; word-break: break-all; }
+  .muted { opacity: .7; font-size: 14px; }
+  .error { color: #b91c1c; }
+  .ok { color: #15803d; }
+  #log { white-space: pre-wrap; }
+  footer { margin-top: 24px; font-size: 13px; opacity: .75; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "@meshsdk/core": "https://cdn.jsdelivr.net/npm/@meshsdk/core@2.0.1/+esm",
+    "@contracts-library/meshjs": "https://cdn.jsdelivr.net/npm/@contracts-library/meshjs@0.2.0/+esm"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <h1>KerjaEscrow <small>freelance escrow on Cardano</small></h1>
+  <p class="tagline">Client locks ADA. Freelancer delivers. Client approves, freelancer claims — or the money refunds itself after the deadline. A pause can freeze claims, never refunds.</p>
+  <div class="badges">
+    <span class="badge">preprod</span>
+    <span class="badge unknown" id="pause-badge">pause: unknown</span>
+    <span class="badge unknown" id="wallet-badge">wallet: not connected</span>
+  </div>
+</header>
+
+<section class="card" id="connect-card">
+  <h2 style="margin:0 0 8px">1 · Connect</h2>
+  <div class="row">
+    <div style="flex:1;min-width:200px">
+      <label for="wallet-select">CIP-30 wallet</label>
+      <select id="wallet-select"><option value="">— detect wallets —</option></select>
+    </div>
+    <div><label>&nbsp;</label><button id="connect-btn" class="primary">Connect wallet</button></div>
+  </div>
+  <label for="blockfrost-key">Blockfrost preprod project ID (stored only in this browser)</label>
+  <div class="row">
+    <div style="flex:1"><input id="blockfrost-key" type="password" placeholder="preprod…" autocomplete="off"></div>
+    <div><button id="save-key-btn">Save key</button></div>
+  </div>
+  <p class="muted">No key is shipped with this page. Get one at <a href="https://blockfrost.io" target="_blank" rel="noreferrer">blockfrost.io</a> (preprod project) or claim the team's Demeter Flexible plan. The key never leaves your browser.</p>
+</section>
+
+<section class="card" id="status-card">
+  <h2 style="margin:0 0 8px">2 · Escrow status</h2>
+  <div class="row">
+    <div style="flex:1;min-width:220px">
+      <label for="lock-tx">Lock transaction hash</label>
+      <input id="lock-tx" class="mono" placeholder="paste the Lock tx hash, or load the escrow.json record">
+    </div>
+    <div><label>&nbsp;</label><button id="load-btn">Load escrow</button></div>
+  </div>
+  <div id="escrow-view" hidden>
+    <p class="status-big" id="escrow-status">—</p>
+    <p class="amount-big"><span id="escrow-amount">—</span> <span style="font-size:20px">ADA</span></p>
+    <p class="countdown">Deadline in <span id="escrow-countdown">—</span></p>
+    <p class="muted" id="escrow-detail"></p>
+    <p class="mono" id="escrow-meta"></p>
+    <div class="actions">
+      <button id="deliver-btn" class="primary">Mark delivered</button>
+      <button id="claim-btn" class="primary">Approve &amp; claim</button>
+      <button id="refund-btn">Refund</button>
+    </div>
+    <p class="muted" id="action-hint"></p>
+  </div>
+  <p class="muted" id="escrow-empty">No escrow loaded yet. Create one below, or paste a Lock tx hash.</p>
+</section>
+
+<section class="card" id="create-card">
+  <h2 style="margin:0 0 8px">3 · Create escrow (client)</h2>
+  <label for="freelancer-addr">Freelancer address (bech32, preprod)</label>
+  <input id="freelancer-addr" class="mono" placeholder="addr_test1…">
+  <div class="row">
+    <div style="flex:1">
+      <label for="amount-ada">Amount (ADA)</label>
+      <input id="amount-ada" inputmode="decimal" placeholder="50">
+    </div>
+    <div style="flex:1">
+      <label for="deadline-input">Deadline</label>
+      <input id="deadline-input" type="datetime-local">
+    </div>
+  </div>
+  <label for="escrow-id">Escrow ID (optional, hex — defaults to the seed UTxO's tx hash)</label>
+  <input id="escrow-id" class="mono" placeholder="leave empty for default">
+  <div class="actions"><button id="create-btn" class="primary">Create escrow</button></div>
+  <p class="muted">Locking mints a one-shot beacon token and locks amount + beacon at the escrow script. The connected wallet pays and signs as the client.</p>
+</section>
+
+<section class="card">
+  <h2 style="margin:0 0 8px">Activity</h2>
+  <p id="log" class="mono">Ready. Connect a wallet and save a Blockfrost preprod key to act on-chain.</p>
+</section>
+
+<footer>
+  KerjaEscrow — Cardano DevX hackathon entry by Roby Rusmana (solo).
+  Validators: escrow + escrow_token (Aiken) composed with the contracts-library Settings pause.
+  <a href="https://github.com/lembang78/kerja-escrow" target="_blank" rel="noreferrer">github.com/lembang78/kerja-escrow</a> ·
+  <a href="https://github.com/lembang78/kerja-escrow/blob/master/spec/escrow.md" target="_blank" rel="noreferrer">spec/escrow.md</a>
+</footer>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

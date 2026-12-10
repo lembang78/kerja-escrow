@@ -100,8 +100,33 @@ Common checks (all redeemers — fail closed if any is missing):
 | Redeemer | Must hold |
 |----------|-----------|
 | `Deliver` | `delivered == False`. `freelancer` is in `extra_signatories`. Exactly one continuation output exists at the same script address, with the same value, and an inline datum equal to the old datum except `delivered == True` (all other fields — client, freelancer, amount, deadline, escrow_id — unchanged). No mint/burn under `escrow_policy`. Pause is NOT consulted: marking delivery moves no funds. |
-| `Claim` | `delivered == True`. `client` is in `extra_signatories` (approval). The Settings UTxO (reference input, settings NFT) reads `pause_protocol == False` — missing Settings reference input fails the transaction. Exactly `-1` of the beacon token is burned under `escrow_policy` (and nothing else under that policy). Exactly one output pays the freelancer (`payment_credential == VerificationKey(freelancer)`) exactly `amount` lovelace. No output pays back to the escrow script address (the escrow closes). |
-| `Refund` | The transaction validity range is entirely after `deadline` (`interval.is_entirely_after(validity_range, deadline)` — strictly after; a transaction valid exactly at the deadline is rejected, funds stay refundable one millisecond later). Anyone may submit it — no signature required. Exactly `-1` of the beacon token is burned under `escrow_policy`. Exactly one output pays the client (`payment_credential == VerificationKey(client)`) exactly `amount` lovelace. No output pays back to the escrow script address. The Settings pause is NOT consulted and no Settings reference input is required — refund works while paused. |
+| `Claim` | `delivered == True`. `client` is in `extra_signatories` (approval). The Settings UTxO (reference input, settings NFT) reads `pause_protocol == False` — missing Settings reference input fails the transaction. Exactly `-1` of the beacon token is burned under `escrow_policy` (and nothing else under that policy). Exactly one output pays the freelancer (`payment_credential == VerificationKey(freelancer)`) exactly `amount` lovelace **and carries the escrow id as its inline datum** (the payment tag — see below). No output pays back to the escrow script address (the escrow closes). |
+| `Refund` | The transaction validity range is entirely after `deadline` (`interval.is_entirely_after(validity_range, deadline)` — strictly after; a transaction valid exactly at the deadline is rejected, funds stay refundable one millisecond later). Anyone may submit it — no signature required. Exactly `-1` of the beacon token is burned under `escrow_policy`. Exactly one output pays the client (`payment_credential == VerificationKey(client)`) exactly `amount` lovelace **and carries the escrow id as its inline datum** (the payment tag — see below). No output pays back to the escrow script address. The Settings pause is NOT consulted and no Settings reference input is required — refund works while paused. |
+
+### The payment tag (added Day 3, 12 Dec 2026)
+
+The closing payment output (Claim to the freelancer, Refund to the client)
+carries the escrow id as its inline datum. Two things a plain "one output
+to the payee" check gets wrong, both proven by the Day 3 offline MeshJS
+build tests (local script evaluation of real built transactions):
+
+1. **Change.** The submitter's wallet returns change to the submitter. When
+   the submitter IS the payee — the client submitting their own refund, or
+   the freelancer submitting their own claim — the change output shares the
+   payee's payment credential, and a bare credential filter sees two outputs
+   and rejects a legitimate close. Change outputs carry no datum, so the tag
+   excludes them. Before the tag, a client-submitted refund could never
+   pass the validator.
+2. **Sharing.** Without the tag, one payment output satisfies every escrow
+   spent in the same transaction: after the deadline, anyone could spend two
+   same-client same-amount escrows, pay the client once, and pocket the
+   other escrow's funds as "change". The beacon alone does not stop this —
+   each escrow has its own policy and burns its own beacon. The tag makes
+   the payment unique per escrow: one output cannot carry two escrow ids.
+
+Consequence for builders: Claim/Refund payment outputs MUST carry the inline
+datum `escrow_id` (a bare byte string, not a record). The payee's wallet
+receives a UTxO with a datum attached; spending it later is unaffected.
 
 Deliberate conservative choices (recorded, not accidental):
 
@@ -112,7 +137,9 @@ Deliberate conservative choices (recorded, not accidental):
 - Claim and Refund pay *exactly* `amount` to exactly one output. Splitting
   the payment across two outputs, or paying `amount` twice, fails.
   Transaction fees are paid from the submitter's own inputs, never from the
-  escrowed value.
+  escrowed value. The payment output is identified by its datum tag
+  (escrow id), not by address alone — so the submitter's change output to
+  the same address does not confuse it.
 
 ## Transactions
 
@@ -140,7 +167,7 @@ Deliberate conservative choices (recorded, not accidental):
 | Inputs | The escrow UTxO (redeemer `Claim`, signed by client). |
 | Reference inputs | The Settings UTxO (settings NFT). |
 | Mint | `-1` beacon token under `escrow_token`, redeemer `Burn`. |
-| Outputs | Exactly `amount` lovelace to the freelancer's key address. |
+| Outputs | Exactly `amount` lovelace to the freelancer's key address, carrying the escrow id as its inline datum (payment tag). |
 
 ### Refund
 
@@ -149,7 +176,7 @@ Deliberate conservative choices (recorded, not accidental):
 | Inputs | The escrow UTxO (redeemer `Refund`, anyone). |
 | Validity range | Entirely after `deadline`. |
 | Mint | `-1` beacon token under `escrow_token`, redeemer `Burn`. |
-| Outputs | Exactly `amount` lovelace to the client's key address. |
+| Outputs | Exactly `amount` lovelace to the client's key address, carrying the escrow id as its inline datum (payment tag). |
 | Reference inputs | None required — works while paused. |
 
 ## Invariants (must hold in every test)
@@ -170,7 +197,9 @@ Deliberate conservative choices (recorded, not accidental):
    field is `delivered`, `False -> True`, only by freelancer signature.
 8. **Uniqueness / no double-spend.** One beacon token per escrow (one-shot
    mint), burned on close; a closed escrow cannot be claimed or refunded
-   again.
+   again. **And one payment cannot close two escrows:** the closing payment
+   output carries the escrow id as its inline datum (payment tag), so a
+   transaction spending two escrows needs two distinct tagged payments.
 
 ## Out of scope
 

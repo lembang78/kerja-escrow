@@ -1,30 +1,41 @@
 import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
 import {
+  type EscrowRecord,
+  getBundledEscrowValidators,
+} from "./escrow.js";
+import {
+  createEscrowContractFromEnv,
   createGiftCardContractFromEnv,
   createWalletFromEnv,
+  createWalletFromMnemonic,
   DEPLOYMENT_FILE,
+  ESCROW_RECORD_FILE,
   type GiftCardEnv,
   loadDeployment,
   loadEnv,
+  loadEscrowRecord,
   resolveNetwork,
   saveDeployment,
+  saveEscrowRecord,
   topupOnDevnet,
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { launchSettings } from "./settings.js";
+import { chainTime, launchSettings } from "./settings.js";
 
-// Runnable entry point for `just dev` / `npm start` and the Settings and gift
-// card commands. It submits real transactions when the blueprint is bundled and
-// the required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
+// Runnable entry point for `just dev` / `npm start` and the Settings, gift
+// card, and escrow commands. It submits real transactions when the blueprint
+// is bundled and the required environment variables are present, and degrades
+// to guidance otherwise. The blueprint is bundled from ../blueprint/plutus.json
+// before this runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
 //
 //   npm start                                 # status: blueprint + env + settings
 //   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
 //   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
 //   npx tsx src/cli.ts create <name> <lovelace>
 //   npx tsx src/cli.ts redeem <createTxHash>
+//   npx tsx src/cli.ts lock <freelancerAddr> <lovelace> <deadlineMs|ISO>
+//   npx tsx src/cli.ts deliver | claim | refund | escrow-status
 
 async function printStatus(): Promise<void> {
   if (!hasBundledBlueprint()) {
@@ -36,10 +47,23 @@ async function printStatus(): Promise<void> {
   }
 
   const { giftCard, redeem } = getBundledValidators();
+  const { escrowToken, escrow } = getBundledEscrowValidators();
   console.log("Bundled on-chain blueprint:");
   console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
   console.log(`  redeem    (spend): ${redeem.length} hex chars`);
+  console.log(`  escrow_token (mint): ${escrowToken.length} hex chars`);
+  console.log(`  escrow    (spend): ${escrow.length} hex chars`);
   console.log("");
+
+  const record = loadEscrowRecord();
+  if (record !== null) {
+    console.log(
+      `Escrow record: ${Number(record.amount) / 1_000_000} ADA, ` +
+        `deadline ${new Date(record.deadline).toISOString()}, ` +
+        `lock tx ${record.lockTxHash.slice(0, 16)}…`,
+    );
+    console.log("");
+  }
 
   const env = loadEnv();
   if (!env.ok) {
@@ -201,6 +225,215 @@ async function redeem(createTxHash: string): Promise<void> {
   console.log(`  tx: ${txHash}`);
 }
 
+// --- Escrow (KerjaEscrow) ---
+
+/** The freelancer's mnemonic, when the run uses a second wallet for them. */
+function freelancerMnemonic(): string[] | null {
+  const raw = (process.env.FREELANCER_MNEMONIC ?? "").trim();
+  return raw ? raw.split(/\s+/) : null;
+}
+
+/**
+ * Connect an EscrowContract with the wallet for `role`: the client wallet
+ * (MNEMONIC) for Lock/Claim/Refund, the freelancer wallet
+ * (FREELANCER_MNEMONIC when set, else MNEMONIC with a warning) for Deliver.
+ */
+async function connectEscrow(role: "client" | "freelancer") {
+  const env = requireEnv();
+  const deployment = loadDeployment();
+  if (deployment === null) {
+    throw new Error(
+      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
+        "npx tsx src/cli.ts settings-init",
+    );
+  }
+  let mnemonic = env.mnemonic;
+  if (role === "freelancer") {
+    const freelancer = freelancerMnemonic();
+    if (freelancer) {
+      mnemonic = freelancer;
+    } else {
+      console.log(
+        "Note: FREELANCER_MNEMONIC is not set, using MNEMONIC — that wallet " +
+          "must be the freelancer's, or Deliver will fail on-chain.",
+      );
+    }
+  }
+  const { wallet, provider } = await createWalletFromMnemonic(env, mnemonic);
+  const { contract, settings } = await createEscrowContractFromEnv({
+    env,
+    deployment,
+    wallet,
+    provider,
+  });
+  return { contract, settings, wallet, provider, env };
+}
+
+function requireEscrowRecord(): EscrowRecord {
+  const record = loadEscrowRecord();
+  if (record === null) {
+    throw new Error(
+      `No escrow record (${ESCROW_RECORD_FILE} missing). Lock an escrow first: ` +
+        "npx tsx src/cli.ts lock <freelancerAddress> <lovelace> <deadlineMs|ISO>",
+    );
+  }
+  return record;
+}
+
+async function findLockedEscrowUtxo(
+  contract: Awaited<ReturnType<typeof connectEscrow>>["contract"],
+  record: EscrowRecord,
+) {
+  // Prefer the Lock tx's outputs (exact), fall back to scanning the script
+  // address (works if the record's lock tx hash is stale).
+  const fromTx = await contract.getEscrowUtxo(record.lockTxHash);
+  if (fromTx !== undefined) return fromTx;
+  const found = await contract.findLockedEscrow(record.escrowAddress, record.escrowId);
+  if (found === undefined) {
+    throw new Error(
+      `No locked escrow UTxO found at ${record.escrowAddress} for escrow ` +
+        `${record.escrowId} — it may already be closed (claimed/refunded).`,
+    );
+  }
+  return found.utxo;
+}
+
+function parseDeadline(raw: string): number {
+  const asNumber = Number(raw);
+  if (Number.isSafeInteger(asNumber)) return asNumber;
+  const asDate = Date.parse(raw);
+  if (Number.isSafeInteger(asDate)) return asDate;
+  throw new Error(
+    `usage: lock <freelancerAddress> <lovelace> <deadlineMs|ISO date> — ` +
+      `deadline "${raw}" is neither POSIX ms nor a parseable date`,
+  );
+}
+
+async function lock(
+  freelancerAddress: string,
+  lovelace: string,
+  deadlineRaw: string,
+): Promise<void> {
+  const { contract, provider, wallet } = await connectEscrow("client");
+  const amount = BigInt(lovelace);
+  const deadline = parseDeadline(deadlineRaw);
+
+  const address = await wallet.getChangeAddress();
+  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
+  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
+
+  const { built, record } = await contract.lockEscrow({
+    freelancerAddress,
+    amount,
+    deadline,
+  });
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
+  await waitForTx(provider, txHash, address);
+  saveEscrowRecord({ ...record, lockTxHash: txHash });
+
+  console.log(`Escrow locked: ${Number(amount) / 1_000_000} ADA for ${freelancerAddress}.`);
+  console.log(`  escrow id: ${record.escrowId}`);
+  console.log(`  policy id: ${record.policyId}`);
+  console.log(`  script address: ${record.escrowAddress}`);
+  console.log(`  deadline: ${new Date(deadline).toISOString()}`);
+  console.log(`  tx: ${txHash}`);
+  console.log(`  record saved to ${ESCROW_RECORD_FILE}; run Deliver / Claim / Refund against it.`);
+}
+
+async function deliver(): Promise<void> {
+  const { contract, provider, wallet } = await connectEscrow("freelancer");
+  const record = requireEscrowRecord();
+  const escrowUtxo = await findLockedEscrowUtxo(contract, record);
+
+  const built = await contract.deliverEscrow(record, escrowUtxo);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
+  await waitForTx(provider, txHash, await wallet.getChangeAddress());
+
+  console.log("Escrow marked delivered.");
+  console.log(`  tx: ${txHash}`);
+  console.log("The client can now approve and claim it.");
+}
+
+async function claim(): Promise<void> {
+  const { contract, provider, wallet } = await connectEscrow("client");
+  const record = requireEscrowRecord();
+  const escrowUtxo = await findLockedEscrowUtxo(contract, record);
+
+  const built = await contract.claimEscrow(record, escrowUtxo, record.freelancerAddress);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
+  await waitForTx(provider, txHash, await wallet.getChangeAddress());
+
+  console.log(
+    `Escrow claimed: ${Number(record.amount) / 1_000_000} ADA paid to ${record.freelancerAddress}.`,
+  );
+  console.log(`  tx: ${txHash}`);
+}
+
+async function refund(): Promise<void> {
+  const { contract, provider, wallet } = await connectEscrow("client");
+  const record = requireEscrowRecord();
+  const now = await chainTime(provider);
+  if (now < record.deadline) {
+    const waitMs = record.deadline - now;
+    const mins = Math.ceil(waitMs / 60_000);
+    console.log(
+      `Refund is not open yet: the deadline is ${new Date(record.deadline).toISOString()} ` +
+        `(about ${mins} min from the chain's now). Nothing was submitted.`,
+    );
+    return;
+  }
+  const escrowUtxo = await findLockedEscrowUtxo(contract, record);
+
+  const built = await contract.refundEscrow(record, escrowUtxo, record.clientAddress);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
+  await waitForTx(provider, txHash, await wallet.getChangeAddress());
+
+  console.log(
+    `Escrow refunded: ${Number(record.amount) / 1_000_000} ADA back to ${record.clientAddress}.`,
+  );
+  console.log(`  tx: ${txHash}`);
+}
+
+async function escrowStatus(): Promise<void> {
+  const { contract, settings } = await connectEscrow("client");
+  const record = loadEscrowRecord();
+  if (record === null) {
+    console.log(`No escrow record (${ESCROW_RECORD_FILE} missing). Lock one first:`);
+    console.log("  npx tsx src/cli.ts lock <freelancerAddress> <lovelace> <deadlineMs|ISO>");
+    return;
+  }
+  let paused: boolean | null = null;
+  try {
+    paused = (await settings.read()).paused;
+  } catch {
+    paused = null;
+  }
+  const found = await contract.findLockedEscrow(record.escrowAddress, record.escrowId);
+  const ada = Number(record.amount) / 1_000_000;
+  console.log(`Escrow ${record.escrowId.slice(0, 16)}…`);
+  console.log(`  amount: ${ada} ADA`);
+  console.log(`  deadline: ${new Date(record.deadline).toISOString()}`);
+  if (found === undefined) {
+    console.log("  status: CLOSED (no locked UTxO — claimed or refunded)");
+  } else {
+    console.log(`  status: ${found.datum.delivered ? "DELIVERED" : "LOCKED"}`);
+    console.log(`  lock tx: ${record.lockTxHash}`);
+  }
+  console.log(
+    `  pause: ${paused === null ? "unknown (Settings UTxO not readable)" : paused ? "PAUSED — claims blocked, refunds still work" : "live"}`,
+  );
+  console.log(`  script address: ${record.escrowAddress}`);
+  console.log(`  policy id: ${record.policyId}`);
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
@@ -235,10 +468,31 @@ async function main(): Promise<void> {
       }
       await redeem(args[0]!);
       break;
+    case "lock":
+      if (args.length < 3) {
+        throw new Error(
+          "usage: lock <freelancerAddress> <lovelace> <deadlineMs|ISO date>",
+        );
+      }
+      await lock(args[0]!, args[1]!, args[2]!);
+      break;
+    case "deliver":
+      await deliver();
+      break;
+    case "claim":
+      await claim();
+      break;
+    case "refund":
+      await refund();
+      break;
+    case "escrow-status":
+      await escrowStatus();
+      break;
     default:
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+          "Use: status | settings-init | pause | unpause | create | redeem | " +
+          "lock | deliver | claim | refund | escrow-status",
       );
   }
 }

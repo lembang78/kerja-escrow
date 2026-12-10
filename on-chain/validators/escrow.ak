@@ -29,6 +29,11 @@ use protocol_settings
 //   Locked/Delivered --(Refund, after deadline, anyone)--> Closed (to client)
 //   Pause (Settings) blocks Claim, never Refund.
 //
+// The closing payment (Claim/Refund) carries the escrow id as its inline
+// datum — the payment tag. It binds the payment to this escrow (one payment
+// cannot close two escrows) and keeps the submitter's change output, which
+// carries no datum, from being mistaken for the payment. See spec/escrow.md.
+//
 // The Settings validator itself is NOT compiled here: it ships precompiled
 // in `@contracts-library/meshjs`, exactly like the gift-card example. This
 // file only *reads* it through `protocol_settings`.
@@ -201,17 +206,7 @@ fn check_claim(
     && !settings.pause_protocol
     && burn_beacon(tx, escrow_policy, datum.escrow_id)
     && no_output_to(outputs, own_input.output.address)
-    && {
-      expect [pay_out] =
-        outputs
-          |> list.filter(
-            fn(output) {
-              output.address.payment_credential
-                == address.VerificationKey(datum.freelancer)
-            },
-          )
-      assets.lovelace_of(pay_out.value) == datum.amount
-    }
+    && payment_output(outputs, datum.freelancer, datum.escrow_id, datum.amount)
 }
 
 /// Refund: after the deadline, anyone may return the funds to the client.
@@ -227,17 +222,7 @@ fn check_refund(
   interval.is_entirely_after(validity_range, datum.deadline)
     && burn_beacon(tx, escrow_policy, datum.escrow_id)
     && no_output_to(outputs, own_input.output.address)
-    && {
-      expect [pay_out] =
-        outputs
-          |> list.filter(
-            fn(output) {
-              output.address.payment_credential
-                == address.VerificationKey(datum.client)
-            },
-          )
-      assets.lovelace_of(pay_out.value) == datum.amount
-    }
+    && payment_output(outputs, datum.client, datum.escrow_id, datum.amount)
 }
 
 /// Exactly `-1` of the beacon token is burned under `escrow_policy`, and
@@ -252,6 +237,41 @@ fn burn_beacon(
       |> assets.tokens(escrow_policy)
       |> dict.to_pairs()
   amount == -1 && asset_name == escrow_id
+}
+
+/// The payment that closes an escrow: exactly one output pays the payee
+/// exactly `amount` — and that output is bound to THIS escrow by carrying
+/// the escrow id as its inline datum.
+///
+/// Two things the plain "one output to the payee" check gets wrong:
+/// - Change. The submitter's wallet returns change to the submitter. When
+///   the submitter IS the payee (the client submitting their own refund, or
+///   the freelancer submitting their own claim), the change output has the
+///   payee's credential too, and a bare credential filter sees two outputs
+///   and rejects a legitimate close. Change outputs carry no datum, so the
+///   datum tag excludes them.
+/// - Sharing. Without the tag, one payment output satisfies every escrow
+///   spent in the same transaction: after the deadline, anyone could spend
+///   two same-client same-amount escrows, pay the client once, and pocket
+///   the other escrow's funds as "change". The tag makes the payment unique
+///   per escrow: one output cannot carry two escrow ids.
+fn payment_output(
+  outputs: List<Output>,
+  payee: VerificationKeyHash,
+  escrow_id: ByteArray,
+  amount: Int,
+) -> Bool {
+  let id_data: Data = escrow_id
+  expect [pay_out] =
+    outputs
+      |> list.filter(
+        fn(output) {
+          output.address.payment_credential
+            == address.VerificationKey(payee)
+            && output.datum == InlineDatum(id_data)
+        },
+      )
+  assets.lovelace_of(pay_out.value) == amount
 }
 
 /// No output pays to the given address (used to prove the escrow closes on
@@ -312,7 +332,29 @@ fn escrow_address() -> address.Address {
   address.from_script(test_escrow_script)
 }
 
+/// Payment output as the validator requires it: to the payee, exactly
+/// `amount`, carrying this escrow's id as its inline datum (the payment tag).
 fn pay_output(pkh: VerificationKeyHash, amount: Int) -> Output {
+  pay_output_tagged(pkh, amount, test_escrow_id)
+}
+
+fn pay_output_tagged(
+  pkh: VerificationKeyHash,
+  amount: Int,
+  escrow_id: ByteArray,
+) -> Output {
+  let id_data: Data = escrow_id
+  Output {
+    address: address.from_verification_key(pkh),
+    value: from_lovelace(amount),
+    datum: InlineDatum(id_data),
+    reference_script: None,
+  }
+}
+
+/// Payment output with NO datum: what a builder that forgot the tag, or a
+/// plain wallet payment, would produce. The validator must reject it.
+fn pay_output_plain(pkh: VerificationKeyHash, amount: Int) -> Output {
   Output {
     address: address.from_verification_key(pkh),
     value: from_lovelace(amount),
@@ -526,6 +568,54 @@ test success_claim_when_delivered_and_live() {
   run_escrow(datum, Claim, tx)
 }
 
+test success_claim_with_change_to_freelancer() {
+  // The freelancer submits the claim themselves: the wallet returns change
+  // to the freelancer's own address. The change output carries no datum, so
+  // the payment tag still identifies exactly one payment output.
+  let datum = test_datum(True)
+  let tx =
+    Transaction {
+      ..base_tx(datum),
+      extra_signatories: [test_client],
+      mint: from_asset(test_policy_id, test_escrow_id, -1),
+      outputs: [
+        pay_output(test_freelancer, datum.amount),
+        pay_output_plain(test_freelancer, 1_000_000),
+      ],
+    }
+      |> with_settings(False)
+  run_escrow(datum, Claim, tx)
+}
+
+test fail_claim_with_payment_missing_datum_tag() fail {
+  // Payment output without the escrow-id datum: not bound to this escrow.
+  let datum = test_datum(True)
+  let tx =
+    Transaction {
+      ..base_tx(datum),
+      extra_signatories: [test_client],
+      mint: from_asset(test_policy_id, test_escrow_id, -1),
+      outputs: [pay_output_plain(test_freelancer, datum.amount)],
+    }
+      |> with_settings(False)
+  run_escrow(datum, Claim, tx)
+}
+
+test fail_claim_with_payment_tagged_for_other_escrow() fail {
+  // Payment output tagged with another escrow's id: one payment must not
+  // satisfy two escrows spent in the same transaction.
+  let datum = test_datum(True)
+  let tx =
+    Transaction {
+      ..base_tx(datum),
+      extra_signatories: [test_client],
+      mint: from_asset(test_policy_id, test_escrow_id, -1),
+      outputs: [pay_output_tagged(test_freelancer, datum.amount, "escrow-2")],
+    }
+      |> with_settings(False)
+  run_escrow(datum, Claim, tx)
+}
+
 // --- Claim (rejected) ---
 
 test fail_claim_before_deliver() fail {
@@ -707,6 +797,52 @@ test success_refund_after_deadline_delivered() {
       validity_range: interval.entirely_after(datum.deadline),
       mint: from_asset(test_policy_id, test_escrow_id, -1),
       outputs: [pay_output(test_client, datum.amount)],
+    }
+  run_escrow(datum, Refund, tx)
+}
+
+test success_refund_with_change_to_client() {
+  // The client submits their own refund: the wallet returns change to the
+  // client's own address. The change output carries no datum, so the payment
+  // tag still identifies exactly one payment output. (Before the tag, this
+  // legitimate refund failed: two outputs shared the client's credential.)
+  let datum = test_datum(False)
+  let tx =
+    Transaction {
+      ..base_tx(datum),
+      validity_range: interval.entirely_after(datum.deadline),
+      mint: from_asset(test_policy_id, test_escrow_id, -1),
+      outputs: [
+        pay_output(test_client, datum.amount),
+        pay_output_plain(test_client, 1_000_000),
+      ],
+    }
+  run_escrow(datum, Refund, tx)
+}
+
+test fail_refund_with_payment_missing_datum_tag() fail {
+  // Payment output without the escrow-id datum: not bound to this escrow.
+  let datum = test_datum(False)
+  let tx =
+    Transaction {
+      ..base_tx(datum),
+      validity_range: interval.entirely_after(datum.deadline),
+      mint: from_asset(test_policy_id, test_escrow_id, -1),
+      outputs: [pay_output_plain(test_client, datum.amount)],
+    }
+  run_escrow(datum, Refund, tx)
+}
+
+test fail_refund_with_payment_tagged_for_other_escrow() fail {
+  // Payment output tagged with another escrow's id: one payment must not
+  // satisfy two escrows spent in the same transaction.
+  let datum = test_datum(False)
+  let tx =
+    Transaction {
+      ..base_tx(datum),
+      validity_range: interval.entirely_after(datum.deadline),
+      mint: from_asset(test_policy_id, test_escrow_id, -1),
+      outputs: [pay_output_tagged(test_client, datum.amount, "escrow-2")],
     }
   run_escrow(datum, Refund, tx)
 }

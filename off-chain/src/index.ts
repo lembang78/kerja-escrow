@@ -1,11 +1,12 @@
 // Library entry point. Re-exports the framework-agnostic core so the package
 // can be imported from a backend or a frontend:
 //
-//   import { GiftCardContract, ProtocolSettings } from "kerja-escrow-off-chain";
+//   import { GiftCardContract, EscrowContract, ProtocolSettings } from "kerja-escrow-off-chain";
 //
 // Node-only helpers (reading the blueprint from disk, building a wallet from
 // environment variables, persisting the Settings deployment) live behind the
 // "kerja-escrow-off-chain/node" subpath so they never reach a browser
 // bundle.
 export * from "./contract.js";
+export * from "./escrow.js";
 export * from "./settings.js";

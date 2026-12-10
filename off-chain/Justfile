@@ -56,5 +56,32 @@ create token lovelace: _install
 redeem txhash: _install
     npx tsx src/cli.ts redeem {{txhash}}
 
+# --- Escrow (KerjaEscrow) ---
+# Lock <lovelace> for <freelancerAddress> until <deadline> (POSIX ms or an ISO
+# date, e.g. 2026-12-13T10:00:00Z). Client wallet (MNEMONIC) pays and signs.
+# Saves the escrow record to escrow.json; Deliver/Claim/Refund read it back.
+lock freelancer lovelace deadline: _install
+    npx tsx src/cli.ts lock {{freelancer}} {{lovelace}} {{deadline}}
+
+# Mark the escrow delivered. Freelancer wallet (FREELANCER_MNEMONIC when set,
+# else MNEMONIC) signs. Works while paused.
+deliver: _install
+    npx tsx src/cli.ts deliver
+
+# Approve the delivery and pay the freelancer exactly the escrowed amount.
+# Client wallet (MNEMONIC) signs. Fails while the protocol is paused.
+claim: _install
+    npx tsx src/cli.ts claim
+
+# Return the escrowed amount to the client. Anyone may submit it; the client
+# wallet pays the fee. Refuses to submit before the deadline. Works while paused.
+refund: _install
+    npx tsx src/cli.ts refund
+
+# Show the escrow record: status (LOCKED / DELIVERED / CLOSED), amount,
+# deadline, and the Settings pause flag.
+escrow-status: _install
+    npx tsx src/cli.ts escrow-status
+
 clean:
     @rm -rf node_modules dist

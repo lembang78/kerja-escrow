@@ -10,6 +10,10 @@ import {
 } from "@meshsdk/core";
 
 import { GiftCardContract } from "./contract.js";
+import {
+  EscrowContract,
+  type EscrowRecord,
+} from "./escrow.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
@@ -177,6 +181,22 @@ export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
   wallet: MeshWallet;
   provider: ChainProvider;
 }> {
+  const { wallet, provider } = await createWalletFromMnemonic(
+    env,
+    env.mnemonic,
+  );
+  return { wallet, provider };
+}
+
+/**
+ * Wire up a provider and a MeshWallet from an explicit mnemonic. The wallet
+ * and the contracts share this one provider object on purpose (see
+ * `createWalletFromEnv`).
+ */
+export async function createWalletFromMnemonic(
+  env: GiftCardEnv,
+  mnemonic: string[],
+): Promise<{ wallet: MeshWallet; provider: ChainProvider }> {
   // The wallet and the contracts share this one provider object on purpose:
   // MeshWallet reads its UTxOs through the provider's shared cache (kept for
   // 10 s), and a submit clears that cache, so the next build sees the UTxOs
@@ -186,17 +206,70 @@ export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
     networkId: env.networkId,
     fetcher: provider,
     submitter: provider,
-    key: { type: "mnemonic", words: env.mnemonic },
+    key: { type: "mnemonic", words: mnemonic },
   });
   await wallet.init();
   return { wallet, provider };
 }
 
 /**
- * Wire up the provider, the wallet, the Settings instance in `deployment`, and
- * a GiftCardContract gated by it. Backend convenience; a frontend constructs
- * ProtocolSettings / GiftCardContract directly with its own wallet.
+ * Wire up the provider, a wallet, the Settings instance in `deployment`, and
+ * an EscrowContract gated by it. Backend convenience; a frontend constructs
+ * ProtocolSettings / EscrowContract directly with its own wallet. The wallet
+ * is the caller's: the client wallet for Lock/Claim/Refund, the freelancer
+ * wallet for Deliver.
  */
+export async function createEscrowContractFromEnv(options: {
+  env: GiftCardEnv;
+  deployment: SettingsDeployment;
+  wallet: MeshWallet;
+  provider: ChainProvider;
+}): Promise<{
+  contract: EscrowContract;
+  settings: ProtocolSettings;
+}> {
+  const { env, deployment, wallet, provider } = options;
+  const network = await resolveNetwork(env, provider);
+
+  const settings = new ProtocolSettings({ provider, wallet, network, deployment });
+  const contract = new EscrowContract({
+    provider,
+    network,
+    wallet,
+    settings: settings.ref,
+  });
+
+  return { contract, settings };
+}
+
+/**
+ * Where the escrow record is persisted. It names public chain data (a seed
+ * UTxO, key hashes, addresses, the lock tx hash), so committing it is safe;
+ * it is per escrow, and a new Lock overwrites it. Deliver/Claim/Refund read
+ * it back — they need the seed UTxO to re-derive the mint policy.
+ */
+export const ESCROW_RECORD_FILE = "escrow.json";
+
+export function loadEscrowRecord(path = ESCROW_RECORD_FILE): EscrowRecord | null {
+  if (!existsSync(path)) return null;
+  const raw = JSON.parse(readFileSync(path, "utf-8")) as EscrowRecord;
+  // JSON stores the lovelace amount as a decimal string (BigInt is not JSON).
+  return { ...raw, amount: BigInt(raw.amount as unknown as string) };
+}
+
+export function saveEscrowRecord(
+  record: EscrowRecord,
+  path = ESCROW_RECORD_FILE,
+): void {
+  writeFileSync(
+    path,
+    `${JSON.stringify(
+      { ...record, amount: record.amount.toString() },
+      null,
+      2,
+    )}\n`,
+  );
+}
 export async function createGiftCardContractFromEnv(options: {
   env: GiftCardEnv;
   deployment: SettingsDeployment;
