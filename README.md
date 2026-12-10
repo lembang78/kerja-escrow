@@ -139,13 +139,13 @@ just build-on-chain
 just test-on-chain
 ```
 
-Validators (`on-chain/validators/escrow.ak`, 43 Aiken checks, all passing):
+Validators (`on-chain/validators/escrow.ak`, 46 Aiken checks, all passing):
 `escrow_token` one-shot mint/burn policy + `escrow` spend validator
 (Deliver / Claim / Refund), reading the Settings pause flag. The closing
 payment carries the escrow id as its inline datum (payment tag): it binds the
 payment to one escrow and lets a client-submitted refund pass despite the
-change output sharing the client's address. See `spec/escrow.md` and
-`~/workspace/cardano-devx-escrow/DAY3-BUILD.md`.
+change output sharing the client's address. See `spec/escrow.md` and the
+Day 3 commit (`8707362`) in the git history.
 
 ## Off-chain: MeshJS
 
@@ -199,8 +199,8 @@ just test-integration
 
 **Known limitation (this VM):** the local devnet does not come up here —
 yaci-cli ignores the egress proxy when downloading its components, and its
-port check reports free ports as busy (see `~/workspace/cardano-devx-escrow/
-DAY1-SCAFFOLD.md` §3 and `DAY3-BUILD.md`). The devnet leg of `just test`
+port check reports free ports as busy (see the Day 1 and Day 3 build logs in
+the git history). The devnet leg of `just test`
 therefore skips; end-to-end moves to preprod once the provider key exists.
 
 ## Network
@@ -233,6 +233,12 @@ never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
 
 ## Build logs
 
-- Day 1 scaffold: `~/workspace/cardano-devx-escrow/DAY1-SCAFFOLD.md`
-- Day 2 validators: `~/workspace/cardano-devx-escrow/DAY2-BUILD.md`
-- Day 3 builders + frontend: `~/workspace/cardano-devx-escrow/DAY3-BUILD.md`
+Day-by-day build logs (what was built, exact test results, what is still
+blocked) live in the git history — one commit per day:
+
+- Day 1 scaffold: `5b5fad7` (+ config commits `8e40fd9`, `7bcce2b`)
+- Day 2 validators: `4d1e32d` (escrow spec + Aiken validator, 30/30 tests)
+- Day 3 builders + frontend: `8707362` (MeshJS builders + CLI + frontend,
+  payment-tag validator fix, 43/43 tests)
+- Day 4 polish + demo prep: this commit (see `DEMO.md`, `PITCH.md`,
+  `INTERVIEW.md`)

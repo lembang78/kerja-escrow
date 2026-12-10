@@ -122,15 +122,21 @@ validator escrow(
     expect Some(input_datum_data) = datum
     expect input_datum: EscrowDatum = input_datum_data
     expect input_datum == escrow_datum
-    // Value-preservation anchor: the locked value is exactly what the
-    // datum says — amount lovelace plus exactly one beacon token.
+    // Value-preservation anchor: the locked value is EXACTLY what the
+    // datum says — amount lovelace plus exactly one beacon token, and
+    // nothing else. This is a per-coin check, not a lovelace total: the
+    // old two-part check (lovelace == amount, beacon == 1) let extra
+    // tokens sit in the escrow UTxO, and the closing payment check only
+    // verifies lovelace — so whoever submitted the closing tx could sweep
+    // those tokens as change. Exact equality closes that.
     escrow_datum.amount > 0
-      && assets.lovelace_of(own_input.output.value) == escrow_datum.amount
-      && assets.quantity_of(
-        own_input.output.value,
-        escrow_policy,
-        escrow_datum.escrow_id,
-      ) == 1
+      && own_input.output.value
+        == add(
+          from_lovelace(escrow_datum.amount),
+          escrow_policy,
+          escrow_datum.escrow_id,
+          1,
+        )
       && when redeemer is {
         Deliver -> check_deliver(escrow_datum, own_input, escrow_policy, tx)
         Claim ->
@@ -397,6 +403,35 @@ fn base_tx(datum: EscrowDatum) -> Transaction {
   }
 }
 
+/// Locked UTxO carrying an extra token under an unrelated policy — what a
+/// hand-built lock, or a wallet that swept stray tokens into the same UTxO,
+/// would produce. The validator must reject every spend of it: the locked
+/// value is exactly amount + beacon, nothing else (per-coin check).
+const test_other_policy =
+  #"33333333333333333333333333333333333333333333333333333333"
+
+fn escrow_input_with_extra_token(datum: EscrowDatum) -> Input {
+  let datum_data: Data = datum
+  Input {
+    output_reference: mock_output_reference(0),
+    output: Output {
+      address: address.from_script(test_escrow_script),
+      value:
+        escrow_value(datum)
+          |> add(test_other_policy, "OTHER", 100),
+      datum: InlineDatum(datum_data),
+      reference_script: None,
+    },
+  }
+}
+
+fn base_tx_with_extra_token(datum: EscrowDatum) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [escrow_input_with_extra_token(datum)],
+  }
+}
+
 // --- Beacon mint policy ---
 
 test success_mint_beacon() {
@@ -549,6 +584,21 @@ test fail_deliver_with_wrong_continuation_value() fail {
       ..base_tx(datum),
       extra_signatories: [test_freelancer],
       outputs: [short_output],
+    }
+  run_escrow(datum, Deliver, tx)
+}
+
+test fail_deliver_with_extra_token_in_locked_value() fail {
+  // Locked UTxO carries 100 OTHER tokens on top of amount + beacon:
+  // lovelace and beacon both look right, but the value is not exactly
+  // amount + beacon. The per-coin check must reject it.
+  let datum = test_datum(False)
+  let delivered_datum = EscrowDatum { ..datum, delivered: True }
+  let tx =
+    Transaction {
+      ..base_tx_with_extra_token(datum),
+      extra_signatories: [test_freelancer],
+      outputs: [continuation_output(delivered_datum)],
     }
   run_escrow(datum, Deliver, tx)
 }
@@ -758,6 +808,21 @@ test fail_claim_with_script_continuation() fail {
   run_escrow(datum, Claim, tx)
 }
 
+test fail_claim_with_extra_token_in_locked_value() fail {
+  // Same extra-token locked UTxO, valid claim in every other way: the
+  // per-coin check must reject it before any payment is authorised.
+  let datum = test_datum(True)
+  let tx =
+    Transaction {
+      ..base_tx_with_extra_token(datum),
+      extra_signatories: [test_client],
+      mint: from_asset(test_policy_id, test_escrow_id, -1),
+      outputs: [pay_output(test_freelancer, datum.amount)],
+    }
+      |> with_settings(False)
+  run_escrow(datum, Claim, tx)
+}
+
 // --- Refund (happy) ---
 
 test success_refund_after_deadline() {
@@ -893,6 +958,22 @@ test fail_refund_without_beacon_burn() fail {
     Transaction {
       ..base_tx(datum),
       validity_range: interval.entirely_after(datum.deadline),
+      outputs: [pay_output(test_client, datum.amount)],
+    }
+  run_escrow(datum, Refund, tx)
+}
+
+test fail_refund_with_extra_token_in_locked_value() fail {
+  // Same extra-token locked UTxO, valid refund in every other way
+  // (after deadline, beacon burns, exact payment): the per-coin check
+  // must reject it — otherwise the submitter could sweep the 100 OTHER
+  // tokens as change with no signature required.
+  let datum = test_datum(False)
+  let tx =
+    Transaction {
+      ..base_tx_with_extra_token(datum),
+      validity_range: interval.entirely_after(datum.deadline),
+      mint: from_asset(test_policy_id, test_escrow_id, -1),
       outputs: [pay_output(test_client, datum.amount)],
     }
   run_escrow(datum, Refund, tx)

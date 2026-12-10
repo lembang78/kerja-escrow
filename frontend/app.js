@@ -45,6 +45,12 @@ function log(msg, kind = "") {
   logEl.className = `mono ${kind}`;
 }
 
+// Some chain errors (e.g. a Blockfrost 403) arrive without a `.message`;
+// show the raw value instead of "undefined".
+function errMsg(err) {
+  return err?.message ?? String(err);
+}
+
 function setBadge(el, text, cls) {
   el.textContent = text;
   el.className = `badge ${cls}`;
@@ -108,7 +114,7 @@ async function refreshPause() {
   } catch (err) {
     state.paused = null;
     setBadge(badge, "pause: unreadable", "unknown");
-    log(`Could not read the Settings pause flag: ${err.message}`, "error");
+    log(`Could not read the Settings pause flag: ${errMsg(err)}`, "error");
   }
 }
 
@@ -250,7 +256,7 @@ $("connect-btn").addEventListener("click", async () => {
     log(`Connected ${name} (${shorten(state.walletAddress)}).`);
     renderEscrow();
   } catch (err) {
-    log(`Could not connect ${name}: ${err.message}`, "error");
+    log(`Could not connect ${name}: ${errMsg(err)}`, "error");
   }
 });
 
@@ -263,7 +269,7 @@ $("load-btn").addEventListener("click", async () => {
   try {
     await loadEscrowByTxHash(txHash);
   } catch (err) {
-    log(`Load failed: ${err.message}`, "error");
+    log(`Load failed: ${errMsg(err)}`, "error");
   }
 });
 
@@ -284,7 +290,7 @@ $("create-btn").addEventListener("click", async () => {
   try {
     amount = adaToLovelace($("amount-ada").value);
   } catch (err) {
-    log(err.message, "error");
+    log(errMsg(err), "error");
     return;
   }
   if (!Number.isSafeInteger(deadlineMs) || deadlineMs <= Date.now()) {
@@ -305,12 +311,15 @@ $("create-btn").addEventListener("click", async () => {
     log(`Escrow locked: ${lovelaceToAda(amount)} ADA. Policy ${record.policyId}.`, "ok");
     await loadEscrowByRecord(state.record);
   } catch (err) {
-    log(`Lock failed: ${err.message}`, "error");
+    log(`Lock failed: ${errMsg(err)}`, "error");
   }
 });
 
 $("deliver-btn").addEventListener("click", async () => {
-  if (!state.wallet || !state.record || !state.escrowUtxo) return;
+  if (!state.wallet || !state.record || !state.escrowUtxo) {
+    if (state.wallet && !state.record) log("This escrow was loaded by tx hash (read-only). Actions need the escrow.json record — put it in off-chain/escrow.json and reload the page.", "error");
+    return;
+  }
   try {
     log("Building the Deliver transaction (sign with the freelancer wallet)…");
     const built = await makeContract().deliverEscrow(state.record, state.escrowUtxo);
@@ -318,12 +327,15 @@ $("deliver-btn").addEventListener("click", async () => {
     log(`Delivered. Tx ${txHash}`, "ok");
     await refreshAll();
   } catch (err) {
-    log(`Deliver failed: ${err.message}`, "error");
+    log(`Deliver failed: ${errMsg(err)}`, "error");
   }
 });
 
 $("claim-btn").addEventListener("click", async () => {
-  if (!state.wallet || !state.record || !state.escrowUtxo) return;
+  if (!state.wallet || !state.record || !state.escrowUtxo) {
+    if (state.wallet && !state.record) log("This escrow was loaded by tx hash (read-only). Actions need the escrow.json record — put it in off-chain/escrow.json and reload the page.", "error");
+    return;
+  }
   try {
     log("Building the Claim transaction (sign with the client wallet)…");
     const built = await makeContract().claimEscrow(
@@ -335,12 +347,15 @@ $("claim-btn").addEventListener("click", async () => {
     log(`Claimed: ${lovelaceToAda(state.record.amount)} ADA to the freelancer. Tx ${txHash}`, "ok");
     await refreshAll();
   } catch (err) {
-    log(`Claim failed: ${err.message}`, "error");
+    log(`Claim failed: ${errMsg(err)}`, "error");
   }
 });
 
 $("refund-btn").addEventListener("click", async () => {
-  if (!state.wallet || !state.record || !state.escrowUtxo) return;
+  if (!state.wallet || !state.record || !state.escrowUtxo) {
+    if (state.wallet && !state.record) log("This escrow was loaded by tx hash (read-only). Actions need the escrow.json record — put it in off-chain/escrow.json and reload the page.", "error");
+    return;
+  }
   try {
     log("Building the Refund transaction…");
     const built = await makeContract().refundEscrow(
@@ -352,7 +367,7 @@ $("refund-btn").addEventListener("click", async () => {
     log(`Refunded: ${lovelaceToAda(state.record.amount)} ADA to the client. Tx ${txHash}`, "ok");
     await refreshAll();
   } catch (err) {
-    log(`Refund failed: ${err.message}`, "error");
+    log(`Refund failed: ${errMsg(err)}`, "error");
   }
 });
 

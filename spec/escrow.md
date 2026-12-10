@@ -6,8 +6,8 @@
 > but never traps funds: refund still works while paused.
 >
 > Written Fri 11 Dec 2026 (Day 2) BEFORE the validator implementation, per
-> the project spec rule. Source of intent:
-> `~/workspace/goals/cardano-devx-freelance-escrow-entry/files/kerjaescrow-spec.md`.
+> the project spec rule. Source of intent: the KerjaEscrow prep spec written
+> 8 Dec 2026 (idea, rubric mapping, state machine, invariants).
 
 ## Overview
 
@@ -91,8 +91,15 @@ Common checks (all redeemers — fail closed if any is missing):
 - The validator's own input is resolved from the `Spend` purpose output
   reference, and its datum is an inline `EscrowDatum`.
 - `amount > 0`.
-- The own input carries exactly `amount` lovelace **and** exactly `1` beacon
-  token (`escrow_policy`, asset name `escrow_id`). This is the
+- The own input carries **exactly** `amount` lovelace **and** exactly `1`
+  beacon token (`escrow_policy`, asset name `escrow_id`) **and nothing
+  else** — a per-coin exact-value check (`value == from_lovelace(amount) +
+  beacon`), not a lovelace total. (Day 4: the original two-part check —
+  lovelace == amount, beacon == 1 — let extra tokens sit in the escrow
+  UTxO, and the closing payment check only verifies lovelace, so whoever
+  submitted the closing tx could sweep those tokens as change. Exact
+  equality closes that; three new `fail_*_with_extra_token_in_locked_value`
+  tests prove it for Deliver, Claim, and Refund.) This is the
   value-preservation anchor: the locked value is exactly what the datum says.
 - `extra_signatories` is checked per redeemer below — a redeemer alone never
   authorises a privileged transition.
@@ -200,6 +207,62 @@ Deliberate conservative choices (recorded, not accidental):
    again. **And one payment cannot close two escrows:** the closing payment
    output carries the escrow id as its inline datum (payment tag), so a
    transaction spending two escrows needs two distinct tagged payments.
+9. **Per-coin value preservation.** The locked value is exactly `amount`
+   lovelace + 1 beacon token, nothing else. No extra token can be locked
+   into an escrow, and none can be swept out by a closing transaction:
+   Deliver preserves the exact value, Claim/Refund pay exactly `amount`
+   lovelace and burn the beacon. (Day 4 tightening — see the common-checks
+   note above.)
+
+## Threat model
+
+What the validator defends against, and what it deliberately does not.
+Every handled attack has at least one `fail` test in
+`on-chain/validators/escrow.ak`; every out-of-scope item is a design
+choice, not an oversight.
+
+| Attack | Handled? | How |
+|---|---|---|
+| Claim before delivery | Yes | `delivered == True` required; `fail_claim_before_deliver`. |
+| Claim by non-client / Deliver by non-freelancer | Yes | `extra_signatories` checked per redeemer; a redeemer alone authorises nothing. |
+| Claim while paused | Yes | Settings `pause_protocol == False` read from the reference input; missing Settings reference fails closed. |
+| Refund before deadline | Yes | Validity range must be entirely after `deadline` (strictly after — a tx valid exactly at the deadline is rejected). |
+| Double-claim / double-refund | Yes | Beacon burns (-1) on close; the UTxO is spent; nothing is left to claim. |
+| One payout closing two escrows (satisfaction attack) | Yes | Payment tag: the closing payment carries the escrow id as inline datum; one output cannot carry two ids. `fail_*_with_payment_tagged_for_other_escrow`. |
+| Change output mistaken for the payment | Yes | Change carries no datum, so the tag excludes it; a client-submitted refund and a freelancer-submitted claim both pass. `success_*_with_change_*`. |
+| Datum hijacking (tampered client / freelancer / amount / deadline / id on Deliver) | Yes | Continuation datum must equal the old datum except `delivered`; all other fields unchanged. `fail_deliver_with_tampered_*`. |
+| Value tampering (short continuation, wrong payment amount, paying twice, script continuation) | Yes | Exact value checks on every transition; exactly one tagged payment of exactly `amount`; no output back to the script on close. |
+| Extra tokens locked in / swept out of an escrow | Yes | Per-coin exact-value check on the locked UTxO (Day 4); `fail_*_with_extra_token_in_locked_value` for all three redeemers. |
+| Beacon minted twice / wrong amount / without seed UTxO | Yes | One-shot mint policy: seed UTxO must be spent, exactly +1, asset name == escrow id. |
+| Missing Settings reference on Claim | Yes | Fails closed — never defaults to "live". |
+| Admin stealing funds or changing an escrow | Yes (by design) | The Settings admin can only propose/apply `pause_protocol`. The admin is not a signatory on any escrow transition and cannot change any datum. |
+| Stuck funds (pause traps money, deadline never opens refund) | Yes | Refund ignores pause, needs no signature and no Settings reference; it is always possible after the deadline. |
+
+**Deliberately out of scope (accepted risks, not bugs):**
+
+- **Dispute / arbitration.** If the client never approves, there is no
+  judge: the freelancer is paid only on approval, and the client is
+  refunded only after the deadline. A malicious client can stall payment
+  until the deadline and then take the refund; a malicious freelancer can
+  mark undone work delivered. The deadline bounds the damage; arbitration
+  is a future feature, not a v1 promise.
+- **Deadline choice.** The client picks the deadline at Lock. A deadline
+  of 1 minute or 10 years is the client's own choice; the validator does
+  not second-guess it.
+- **Off-chain key management.** The CLI holds throwaway mnemonics in
+  `.env.local` (gitignored). A leaked mnemonic loses that wallet's funds;
+  the validator cannot protect a compromised key.
+- **Front-running / MEV.** Transactions are public before confirmation;
+  the protocol has no commit-reveal and no ordering guarantees. Nothing in
+  the escrow state rewards reordering: the only race is two closers
+  spending the same UTxO, and the ledger accepts only one.
+- **Settings admin trust.** Whoever owns the Settings instance can pause
+  claims indefinitely. Pausing cannot steal or trap funds (refund always
+  works), but it can delay payment — the admin is trusted not to abuse the
+  pause, and the pause is visible on-chain.
+- **Multi-asset escrow.** v1 is lovelace only (plus the beacon). The
+  per-coin check enforces that; accepting other assets is a future design
+  decision, not an accident.
 
 ## Out of scope
 
@@ -219,5 +282,5 @@ Deliberate conservative choices (recorded, not accidental):
 - Tests: `on-chain/validators/escrow.ak` test block (Aiken `aiken check`),
   happy / rejected / adversarial per redeemer — see the test list in the
   file header. Devnet e2e is BLOCKED on this VM (yaci-cli port-check false
-  positive, see `~/workspace/cardano-devx-escrow/DAY1-SCAFFOLD.md` §3);
+  positive, see the Day 1 build log in the git history);
   e2e moves to preprod on Day 3.
