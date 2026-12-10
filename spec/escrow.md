@@ -1,0 +1,194 @@
+# KerjaEscrow protocol
+
+> Escrow for freelance work on Cardano. Client locks ADA, freelancer marks
+> delivery, client approves and the freelancer claims — or the money refunds
+> to the client when the deadline passes. A Settings pause can freeze claims
+> but never traps funds: refund still works while paused.
+>
+> Written Fri 11 Dec 2026 (Day 2) BEFORE the validator implementation, per
+> the project spec rule. Source of intent:
+> `~/workspace/goals/cardano-devx-freelance-escrow-entry/files/kerjaescrow-spec.md`.
+
+## Overview
+
+One escrow = one UTxO locked at the `escrow` script address, carrying exactly
+`amount` lovelace plus exactly one **beacon token** minted by the one-shot
+`escrow_token` policy. The beacon's asset name IS the escrow id, so each
+escrow has its own policy instance and no two escrows can be confused
+(double-satisfaction guard). The UTxO's inline datum is the whole state.
+
+```
+Locked --(Deliver, freelancer signs)--> Delivered
+Delivered --(Claim, client signs, not paused)--> Closed (funds to freelancer)
+Locked --(Refund, after deadline, anyone)--> Closed (funds to client)
+Delivered --(Refund, after deadline, anyone)--> Closed (funds to client)
+Any state --(Pause via Settings)--> claims blocked, refund still allowed
+```
+
+## Actors
+
+| Actor      | Role                                                                 |
+|------------|----------------------------------------------------------------------|
+| Client     | Locks ADA, approves delivery (signs Claim), gets refund on timeout. |
+| Freelancer | Marks delivered (signs Deliver), claims after approval.             |
+| Admin      | Owns the Settings instance: proposes/applies `pause_protocol` only. Cannot move funds, cannot change any escrow datum. |
+
+## Assets
+
+- **Lovelace**: the escrowed payment, `amount` (> 0), locked at the `escrow`
+  script address.
+- **Beacon token**: exactly `+1` under `escrow_token(token_name, utxo_ref)`,
+  where `token_name == escrow_id`. Minted once at Lock (one-shot: the seed
+  UTxO `utxo_ref` must be spent, and a UTxO can be spent only once), locked
+  together with the lovelace, burned (`-1`) at Claim and at Refund. Burning
+  it closes the escrow: a second Claim/Refund of the same escrow is
+  impossible because the token no longer exists and the UTxO is spent.
+- **Settings NFT**: identifies the contracts-library Settings instance that
+  gates Claim. Fixed by validator parameters, never by datum or redeemer.
+
+## Validators
+
+### `escrow_token` (minting policy)
+
+Parameters:
+
+- `token_name: ByteArray`: the asset name of the beacon token (= escrow id).
+- `utxo_ref: OutputReference`: the seed UTxO, which must be spent when minting.
+
+Redeemer: `Action = Mint | Burn` (constructor 0 / 1).
+
+Rules. In both cases, exactly one asset of this policy is minted or burned
+in the transaction.
+
+| Redeemer | Must hold                                                                      |
+|----------|--------------------------------------------------------------------------------|
+| `Mint`   | `utxo_ref` is among the inputs, and exactly `+1` of `token_name` is minted.   |
+| `Burn`   | Exactly `-1` of `token_name` is burned.                                       |
+
+### `escrow` (spending validator)
+
+Parameters:
+
+- `escrow_policy: PolicyId`: the `escrow_token` policy id for this escrow.
+- `settings_policy: PolicyId`: the policy id of the settings NFT.
+- `settings_token_name: AssetName`: the asset name of the settings NFT.
+
+Datum (`EscrowDatum`, inline on the locked UTxO):
+
+| Field        | Type              | Meaning                                                      |
+|--------------|-------------------|--------------------------------------------------------------|
+| `client`     | `VerificationKeyHash` | client PKH — approves Claim, receives Refund.            |
+| `freelancer` | `VerificationKeyHash` | freelancer PKH — marks Deliver, receives Claim.        |
+| `amount`     | `Int` (lovelace)  | escrowed payment, must be > 0.                              |
+| `deadline`   | `Int` (POSIXTime, ms) | refund opens strictly after this time.               |
+| `delivered`  | `Bool`            | `False` at Lock, `True` after Deliver.                      |
+| `escrow_id`  | `ByteArray`       | unique id = beacon token asset name under `escrow_policy`.  |
+
+Redeemer: `EscrowAction = Deliver | Claim | Refund` (constructor 0 / 1 / 2).
+
+Common checks (all redeemers — fail closed if any is missing):
+
+- The validator's own input is resolved from the `Spend` purpose output
+  reference, and its datum is an inline `EscrowDatum`.
+- `amount > 0`.
+- The own input carries exactly `amount` lovelace **and** exactly `1` beacon
+  token (`escrow_policy`, asset name `escrow_id`). This is the
+  value-preservation anchor: the locked value is exactly what the datum says.
+- `extra_signatories` is checked per redeemer below — a redeemer alone never
+  authorises a privileged transition.
+
+| Redeemer | Must hold |
+|----------|-----------|
+| `Deliver` | `delivered == False`. `freelancer` is in `extra_signatories`. Exactly one continuation output exists at the same script address, with the same value, and an inline datum equal to the old datum except `delivered == True` (all other fields — client, freelancer, amount, deadline, escrow_id — unchanged). No mint/burn under `escrow_policy`. Pause is NOT consulted: marking delivery moves no funds. |
+| `Claim` | `delivered == True`. `client` is in `extra_signatories` (approval). The Settings UTxO (reference input, settings NFT) reads `pause_protocol == False` — missing Settings reference input fails the transaction. Exactly `-1` of the beacon token is burned under `escrow_policy` (and nothing else under that policy). Exactly one output pays the freelancer (`payment_credential == VerificationKey(freelancer)`) exactly `amount` lovelace. No output pays back to the escrow script address (the escrow closes). |
+| `Refund` | The transaction validity range is entirely after `deadline` (`interval.is_entirely_after(validity_range, deadline)` — strictly after; a transaction valid exactly at the deadline is rejected, funds stay refundable one millisecond later). Anyone may submit it — no signature required. Exactly `-1` of the beacon token is burned under `escrow_policy`. Exactly one output pays the client (`payment_credential == VerificationKey(client)`) exactly `amount` lovelace. No output pays back to the escrow script address. The Settings pause is NOT consulted and no Settings reference input is required — refund works while paused. |
+
+Deliberate conservative choices (recorded, not accidental):
+
+- Refund is *strictly* after the deadline, not `>=`. A transaction whose
+  validity interval merely touches the deadline is rejected. This is the
+  safe side of the spec's "current time >= deadline": the funds are still
+  always refundable, just not in the same millisecond the deadline hits.
+- Claim and Refund pay *exactly* `amount` to exactly one output. Splitting
+  the payment across two outputs, or paying `amount` twice, fails.
+  Transaction fees are paid from the submitter's own inputs, never from the
+  escrowed value.
+
+## Transactions
+
+### Lock (create)
+
+| | |
+|---|---|
+| Inputs | Client's seed UTxO (`utxo_ref`), plus funding UTxOs. |
+| Mint | `+1` beacon token under `escrow_token(escrow_id, utxo_ref)`, redeemer `Mint`. (Off-chain, Day 3.) |
+| Outputs | `amount` lovelace + beacon token, locked at `escrow(escrow_policy, settings_policy, settings_token_name)` with inline `EscrowDatum { delivered = False, ... }`. |
+| Checks (off-chain) | `amount > 0`, deadline in the future. On-chain Lock has no validator of its own: the escrow validator enforces the value/datum shape on every later spend. |
+
+### Deliver
+
+| | |
+|---|---|
+| Inputs | The escrow UTxO at the `escrow` address (redeemer `Deliver`, signed by freelancer). |
+| Outputs | Same value, same script address, inline datum with `delivered = True`. |
+| Reference inputs | None required. |
+
+### Claim (approve + claim, one transaction)
+
+| | |
+|---|---|
+| Inputs | The escrow UTxO (redeemer `Claim`, signed by client). |
+| Reference inputs | The Settings UTxO (settings NFT). |
+| Mint | `-1` beacon token under `escrow_token`, redeemer `Burn`. |
+| Outputs | Exactly `amount` lovelace to the freelancer's key address. |
+
+### Refund
+
+| | |
+|---|---|
+| Inputs | The escrow UTxO (redeemer `Refund`, anyone). |
+| Validity range | Entirely after `deadline`. |
+| Mint | `-1` beacon token under `escrow_token`, redeemer `Burn`. |
+| Outputs | Exactly `amount` lovelace to the client's key address. |
+| Reference inputs | None required — works while paused. |
+
+## Invariants (must hold in every test)
+
+1. **Value preservation.** No transaction extracts more lovelace than was
+   deposited: Claim pays the freelancer exactly `amount`, Refund pays the
+   client exactly `amount`, Deliver preserves the locked value exactly.
+2. **Authorisation.** Only the freelancer can mark delivered; only the
+   client can approve (Claim). A redeemer alone authorises nothing.
+3. **Claim gating.** Claim is impossible before delivery, and impossible
+   while paused.
+4. **Refund timing.** Refund is impossible before the deadline.
+5. **No stuck funds.** After the deadline a refund is always possible —
+   no signature, no Settings reference, no pause flag in the way.
+6. **Pause never traps funds.** The refund path ignores the pause flag.
+7. **Datum hijacking impossible.** Client, freelancer, amount, deadline and
+   escrow id are unchanged on the Deliver continuation; the only mutable
+   field is `delivered`, `False -> True`, only by freelancer signature.
+8. **Uniqueness / no double-spend.** One beacon token per escrow (one-shot
+   mint), burned on close; a closed escrow cannot be claimed or refunded
+   again.
+
+## Out of scope
+
+- Partial payment / milestone splits (one escrow = one amount, one delivery).
+- Dispute / arbitration (client simply does not approve; refund is the
+  fallback after the deadline).
+- Multi-asset escrow (lovelace only in v1; the beacon is the only token).
+- Changing client/freelancer/amount/deadline after Lock (immutable by design).
+
+## Implementation
+
+- Validators: `on-chain/validators/escrow.ak` (Aiken), `escrow_token` +
+  `escrow`, reusing `on-chain/lib/protocol_settings.ak` (Settings read) and
+  `on-chain/lib/helpers.ak` (test fixtures).
+- Transactions: `off-chain/` (MeshJS) — Day 3.
+- Compiled validators: `blueprint/plutus.json` (CIP-57 blueprint).
+- Tests: `on-chain/validators/escrow.ak` test block (Aiken `aiken check`),
+  happy / rejected / adversarial per redeemer — see the test list in the
+  file header. Devnet e2e is BLOCKED on this VM (yaci-cli port-check false
+  positive, see `~/workspace/cardano-devx-escrow/DAY1-SCAFFOLD.md` §3);
+  e2e moves to preprod on Day 3.

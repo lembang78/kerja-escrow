@@ -22,4 +22,8 @@ against: if the code and the spec disagree, one of them is wrong.
 ## Documents
 
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+  generated project. Kept as the worked example; the escrow below reuses its
+  one-shot mint + burn pattern for the beacon token.
+- [`escrow.md`](escrow.md): the KerjaEscrow freelance-escrow protocol
+  (Day 2) — one escrow UTxO, beacon token, Deliver / Claim / Refund, Settings
+  pause blocks Claim but never Refund.
