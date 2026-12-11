@@ -24,6 +24,9 @@ escrow id as its inline datum — the payment tag — which binds the payment to
 that one escrow and keeps the submitter's change output from being mistaken
 for the payment. Full spec: [`spec/escrow.md`](spec/escrow.md).
 
+**Demo video (1:56, live preprod flow):** https://youtu.be/8f0BXI2Oq9k ·
+**Pitch:** [`PITCH.pdf`](PITCH.pdf) · **Deployment record:** [`DEPLOYMENT.md`](DEPLOYMENT.md)
+
 ## Team
 
 - **Roby Rusmana** (solo) — [@robyrusmana](https://github.com/lembang78) / `lembang78`
