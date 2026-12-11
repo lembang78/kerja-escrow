@@ -53,7 +53,8 @@ localStorage, never shipped with the page. Get one free (no card) at
 [console.demeter.run](https://console.demeter.run): create a project, add a
 Blockfrost port on **cardano-preprod**, copy its API key. (Hosted Blockfrost
 signups closed 1 Dec 2026; a legacy Blockfrost `preprod…` project ID still
-works as a fallback.) See [`frontend/`](frontend/) and
+works as a fallback.) See [`frontend/`](frontend/),
+[`frontend/.env.example`](frontend/.env.example) and
 [`off-chain/.env.example`](off-chain/.env.example).
 
 ```bash
