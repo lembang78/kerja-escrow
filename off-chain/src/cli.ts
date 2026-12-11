@@ -284,10 +284,10 @@ async function findLockedEscrowUtxo(
   contract: Awaited<ReturnType<typeof connectEscrow>>["contract"],
   record: EscrowRecord,
 ) {
-  // Prefer the Lock tx's outputs (exact), fall back to scanning the script
-  // address (works if the record's lock tx hash is stale).
-  const fromTx = await contract.getEscrowUtxo(record.lockTxHash);
-  if (fromTx !== undefined) return fromTx;
+  // Scan the script address for the CURRENT escrow UTxO. The Lock tx's
+  // output is stale after Deliver spends it (its datum still says
+  // delivered=false), so it must not win over the live UTxO — that made
+  // Claim refuse a delivered escrow on preprod (11 Dec 2026).
   const found = await contract.findLockedEscrow(record.escrowAddress, record.escrowId);
   if (found === undefined) {
     throw new Error(

@@ -7,7 +7,7 @@
 //   /escrow.json    -> off-chain/escrow.json when it exists (after lock)
 //   /health         -> {"ok":true}
 //
-// No keys or seeds are served or stored here: the Blockfrost project ID is
+// No keys or seeds are served or stored here: the Demeter API key is
 // typed into the page and kept in the browser's localStorage only.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -86,5 +86,5 @@ const port = Number(process.env.PORT ?? 3000);
 server.listen(port, "0.0.0.0", () => {
   console.log(`KerjaEscrow frontend: http://localhost:${port}/`);
   console.log("Serving frontend/ + off-chain/dist/ (the built MeshJS library).");
-  console.log("Connect a CIP-30 wallet and save a Blockfrost preprod key in the page to act on-chain.");
+  console.log("Connect a CIP-30 wallet and save a Demeter API key in the page to act on-chain.");
 });

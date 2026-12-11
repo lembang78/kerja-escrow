@@ -66,12 +66,12 @@
     </div>
     <div><label>&nbsp;</label><button id="connect-btn" class="primary">Connect wallet</button></div>
   </div>
-  <label for="blockfrost-key">Blockfrost preprod project ID (stored only in this browser)</label>
+  <label for="provider-key">Demeter API key (Blockfrost preprod port) — stored only in this browser</label>
   <div class="row">
-    <div style="flex:1"><input id="blockfrost-key" type="password" placeholder="preprod…" autocomplete="off"></div>
+    <div style="flex:1"><input id="provider-key" type="password" placeholder="Demeter API key…" autocomplete="off"></div>
     <div><button id="save-key-btn">Save key</button></div>
   </div>
-  <p class="muted">No key is shipped with this page. Get one at <a href="https://blockfrost.io" target="_blank" rel="noreferrer">blockfrost.io</a> (preprod project) or claim the team's Demeter Flexible plan. The key never leaves your browser.</p>
+  <p class="muted">No key is shipped with this page. Get a free one (no card) at <a href="https://console.demeter.run" target="_blank" rel="noreferrer">console.demeter.run</a>: create a project, add a Blockfrost port on <strong>cardano-preprod</strong>, and paste its API key here. A legacy Blockfrost preprod project ID (<span class="mono">preprod…</span>) also works. The key is kept only in this browser's localStorage.</p>
 </section>
 
 <section class="card" id="status-card">
@@ -121,7 +121,7 @@
 
 <section class="card">
   <h2 style="margin:0 0 8px">Activity</h2>
-  <p id="log" class="mono">Ready. Connect a wallet and save a Blockfrost preprod key to act on-chain.</p>
+  <p id="log" class="mono">Ready. Connect a wallet and save a Demeter API key to act on-chain.</p>
 </section>
 
 <footer>

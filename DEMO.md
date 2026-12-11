@@ -1,9 +1,9 @@
 # KerjaEscrow — 60-second demo script (preprod)
 
-> Status: **script written 10 Dec 2026 (Day 4 prep), NOT recorded yet.**
-> Recording needs the preprod items in §0: a Blockfrost/Demeter preprod key,
-> two funded throwaway preprod wallets, and `settings-init` run on preprod.
-> Nothing below is claimed as recorded, on-chain, or live until that happens.
+> Status: **script written 10 Dec 2026; preprod deployment proven live
+> 11 Dec 2026** (Settings, Lock→Deliver→Claim 50 ADA, Lock→Refund 5 ADA,
+> pause→unpause — see [`DEPLOYMENT.md`](DEPLOYMENT.md)). The video itself
+> is NOT recorded yet; recording uses the §0 setup with fresh escrows.
 > Every click below maps to a real button in `frontend/index.html` / a real
 > command in `off-chain/src/cli.ts` — no step is invented.
 >
@@ -19,8 +19,12 @@
 1. `just frontend` running — the dApp at http://localhost:3000/ — and a
    terminal next to it (split screen: browser left, terminal right).
 2. Eternl (preprod network) with **two accounts**: `Client` and
-   `Freelancer`, each funded with ~20 tADA from the preprod faucet.
-   The Blockfrost preprod key is saved in the page (section 1 · Connect).
+   `Freelancer`, funded from the preprod faucet (one claim = 10,000 tADA).
+   The scripted demo locks 10 + 5 + 50 = 65 ADA from the client at once,
+   plus Settings/fees/collateral, so the client needs **~75 tADA minimum**
+   and the freelancer ~10–20 tADA — one faucet claim per wallet covers
+   both easily. The Demeter API key is saved in the page (section 1 ·
+   Connect).
 3. On preprod, already done via the CLI:
    - `just -f off-chain/Justfile settings-init` (Settings live, unpaused).
    - **Escrow B** created (10 ADA, deadline = recording time + 3 minutes)

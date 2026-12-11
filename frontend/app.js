@@ -1,8 +1,9 @@
-// KerjaEscrow frontend: one screen, preprod, CIP-30 wallet + Blockfrost.
+// KerjaEscrow frontend: one screen, preprod, CIP-30 wallet + a Blockfrost
+// API provider (Demeter Blockfrost port, or a legacy Blockfrost project ID).
 //
 // Nothing here is faked: every status, amount, and countdown comes from the
-// chain (Blockfrost) or from the escrow record the CLI wrote (escrow.json).
-// Without a wallet + a Blockfrost preprod key the action buttons stay
+// chain (Blockfrost API) or from the escrow record the CLI wrote
+// (escrow.json). Without a wallet + a provider key the action buttons stay
 // disabled and say why. No key or seed is shipped with this page.
 import {
   adaToLovelace,
@@ -56,28 +57,38 @@ function setBadge(el, text, cls) {
   el.className = `badge ${cls}`;
 }
 
-function blockfrostKey() {
-  return ($("blockfrost-key").value || "").trim();
+function providerKey() {
+  return ($("provider-key").value || "").trim();
+}
+
+// What the user pasted → what Mesh's BlockfrostProvider wants:
+//   • a full URL → used as-is (privately hosted Blockfrost base URL)
+//   • a legacy Blockfrost project ID ("preprod…") → passed raw; Mesh derives
+//     the hosted endpoint + project_id header from the prefix
+//   • anything else → a Demeter API key. Demeter's Blockfrost port puts the
+//     key in the host (no key header), and a key only works on its port's
+//     network — this page is preprod, so the port must be cardano-preprod.
+function providerArg(key) {
+  if (key.startsWith("http")) return key;
+  if (key.startsWith("preprod")) return key;
+  return `https://${key}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`;
 }
 
 function providerReady() {
   if (!state.provider) {
-    log("No Blockfrost provider: save a preprod project ID first.", "error");
+    log("No chain provider: save a Demeter API key first.", "error");
     return false;
   }
   return true;
 }
 
 async function makeProvider() {
-  const key = blockfrostKey();
+  const key = providerKey();
   if (!key) {
     state.provider = null;
     return null;
   }
-  if (!key.startsWith("preprod")) {
-    log("That Blockfrost key does not look like a preprod key (expected a \"preprod…\" prefix). Continuing anyway — the network is decided by the key.", "error");
-  }
-  state.provider = new BlockfrostProvider(key);
+  state.provider = new BlockfrostProvider(providerArg(key));
   return state.provider;
 }
 
@@ -230,14 +241,14 @@ function detectWallets() {
 }
 
 $("save-key-btn").addEventListener("click", async () => {
-  const key = blockfrostKey();
+  const key = providerKey();
   if (!key) {
-    log("Paste a Blockfrost preprod project ID first.", "error");
+    log("Paste a Demeter API key first.", "error");
     return;
   }
-  localStorage.setItem("kerjaescrow.blockfrost", key);
+  localStorage.setItem("kerjaescrow.providerKey", key);
   await makeProvider();
-  log("Blockfrost key saved (in this browser only).");
+  log("Provider key saved (in this browser only).");
   await refreshAll();
 });
 
@@ -275,7 +286,7 @@ $("load-btn").addEventListener("click", async () => {
 
 $("create-btn").addEventListener("click", async () => {
   if (!providerReady() || !state.wallet) {
-    log("Connect a wallet and save a Blockfrost key first.", "error");
+    log("Connect a wallet and save a Demeter API key first.", "error");
     return;
   }
   if (!state.settingsRef) {
@@ -375,9 +386,13 @@ $("refund-btn").addEventListener("click", async () => {
 
 (async function init() {
   detectWallets();
-  const savedKey = localStorage.getItem("kerjaescrow.blockfrost") ?? "";
+  // Migrate the pre-Demeter storage key if that is all this browser has.
+  const savedKey =
+    localStorage.getItem("kerjaescrow.providerKey") ??
+    localStorage.getItem("kerjaescrow.blockfrost") ??
+    "";
   if (savedKey) {
-    $("blockfrost-key").value = savedKey;
+    $("provider-key").value = savedKey;
     await makeProvider();
   }
   try {

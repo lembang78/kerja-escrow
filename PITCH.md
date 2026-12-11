@@ -45,7 +45,7 @@ escrow agent.
 Built with cardano-init + ContractsLibrary: one new Aiken validator
 (`escrow` + `escrow_token`) composed with the library's Settings protocol
 for the pause flag. Frontend: one page, `just frontend`, CIP-30 wallet +
-Blockfrost preprod key.
+Demeter preprod key.
 
 ## Why it wins (the five judging criteria)
 

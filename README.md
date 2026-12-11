@@ -45,14 +45,18 @@ just frontend    # serves the dApp at http://localhost:3000/
 One screen, 5-second rule: big escrow status + amount + deadline countdown,
 the four actions (Create escrow / Mark delivered / Approve & claim / Refund),
 and the pause badge. Connect a CIP-30 wallet (Eternl / Lace / Nami) and save
-a Blockfrost **preprod** project ID in the page — the key is stored only in
-your browser's localStorage, never shipped with the page. See
-[`frontend/`](frontend/) and
+a **Demeter API key** in the page — the key is stored only in your browser's
+localStorage, never shipped with the page. Get one free (no card) at
+[console.demeter.run](https://console.demeter.run): create a project, add a
+Blockfrost port on **cardano-preprod**, copy its API key. (Hosted Blockfrost
+signups closed 1 Dec 2026; a legacy Blockfrost `preprod…` project ID still
+works as a fallback.) See [`frontend/`](frontend/) and
 [`off-chain/.env.example`](off-chain/.env.example).
 
 ```bash
 # .env.example (copy to off-chain/.env.local for the CLI)
-BLOCKFROST_PROJECT_ID=   # preprod key from https://blockfrost.io
+DEMETER_API_KEY=         # Demeter Blockfrost port key (cardano-preprod)
+BLOCKFROST_PROJECT_ID=   # legacy fallback only, if you already have one
 MNEMONIC=                # throwaway test wallet — never a real seed
 FREELANCER_MNEMONIC=     # second throwaway wallet for the Deliver step
 ```
@@ -92,27 +96,37 @@ accepts POSIX ms or an ISO date (`2026-12-13T10:00:00Z`).
 
 ## Script addresses + policy IDs (preprod)
 
-> **TBD — preprod deployment is waiting on a provider key.**
-> The validators are built and unit-tested, but no script has been deployed
-> to preprod yet, so there are no real addresses or policy IDs to list here.
-> Do not treat anything below as a deployed address.
+> **Deployed and proven live on preprod, 11 Dec 2026.** Full record with
+> every transaction hash: [`DEPLOYMENT.md`](DEPLOYMENT.md). The escrow
+> spend validator and beacon mint policy are parameterised by a seed UTxO,
+> so each escrow gets its own script address and policy ID; the two
+> proven escrows are listed below.
 
 | Item | Address / policy ID |
 |------|---------------------|
-| Escrow spend validator (`escrow.escrow.spend`) | TBD — deploy preprod menunggu key |
-| Escrow beacon mint policy (`escrow.escrow_token.mint`) | TBD — deploy preprod menunggu key |
-| Gift-card redeem validator (`giftcard.redeem.spend`) | TBD — deploy preprod menunggu key |
-| Gift-card mint policy (`giftcard.gift_card.mint`) | TBD — deploy preprod menunggu key |
-| Settings instance (NFT policy + address) | TBD — `just settings-init` on preprod menunggu key |
+| Settings instance address | `addr_test1wp020ym6vezh7p4d8l4f5vrwy2ztap7xldfuy904fjffvmga6r73j` |
+| Settings NFT policy | `5ea7937a66457f06ad3fea9a306e2284be87c6fb53c215f54c92966d73657474696e6773` |
+| Escrow A (50 ADA, Lock→Deliver→Claim) script address | `addr_test1wzrx0gaxzu9xp0c25pa93fn7jj42vznmhlxpnqzfxw4aptg4nfnvv` |
+| Escrow A beacon policy | `c07254dc2d05efbafca56b92cc95676e85f2a38b0724b6b417de33d6` |
+| Escrow B (5 ADA, Lock→Refund) script address | `addr_test1wptfe0k0tngpwu55wf2d2g8gqh8vshy5hc77px366e2ttyswjnk7p` |
+| Escrow B beacon policy | `fcba200870d99293c75820e9dc8ce3292f35dd27bd99a23e7a4be4c0` |
+| Gift-card redeem validator / mint policy | Not deployed on preprod — scaffold example, not part of the escrow demo |
 
-To deploy once the key exists (Blockfrost preprod project ID or a Demeter
-Flexible plan — claim it via the hackathon kickoff form):
+Proven live: Settings launch (unpaused), Lock 50 ADA → Deliver → Claim
+(freelancer +50.000 tADA exactly), Lock 5 ADA → deadline → Refund, and
+pause → unpause (final state unpaused). Transaction hashes and explorer
+links are in [`DEPLOYMENT.md`](DEPLOYMENT.md).
+
+To run it yourself (Demeter API key for a Blockfrost port on
+cardano-preprod — free at [console.demeter.run](https://console.demeter.run);
+the port's network must match `CARDANO_NETWORK=preprod` in `.env`):
 
 ```bash
-cp off-chain/.env.example off-chain/.env.local   # fill in BLOCKFROST_PROJECT_ID + MNEMONIC
+cp off-chain/.env.example off-chain/.env.local   # fill in DEMETER_API_KEY + MNEMONIC
 just -f off-chain/Justfile settings-init          # writes off-chain/settings.json
-just -f off-chain/Justfile lock <freelancerAddr> 50000000 2026-12-13T10:00:00Z
-# then fill the table above from escrow.json + settings.json
+just -f off-chain/Justfile lock <freelancerAddr> 50000000 2026-12-20T10:00:00Z
+just -f off-chain/Justfile deliver
+just -f off-chain/Justfile claim
 ```
 
 ## Architecture
@@ -160,7 +174,7 @@ just build-off-chain
 just test-off-chain
 ```
 
-Off-chain tests (vitest): 17 passed, 1 skipped (integration, needs a devnet).
+Off-chain tests (vitest): 23 passed, 1 skipped (integration, needs a devnet).
 The escrow tests build real unsigned transactions against a mock provider and
 run them through Mesh's local evaluator, which executes the actual Aiken
 validators — offline tx-build tests, NOT end-to-end. See the header of
@@ -215,8 +229,9 @@ CARDANO_NETWORK=preprod
 
 To target a different network, edit that one line to `preview`, `preprod`, or
 `mainnet` and re-run your component's `just` task. Public networks also
-require a provider API key (e.g. Blockfrost) — set it alongside
-`CARDANO_NETWORK` in `.env`.
+require a provider API key — set `DEMETER_API_KEY` in
+`off-chain/.env.local` (see `off-chain/.env.example`), for a Demeter
+Blockfrost port on the same network.
 
 ## Development
 
@@ -228,8 +243,9 @@ every component has one (it's optional), so check with
 
 When a component provisions a local devnet, its `dev` writes the connection
 details into `.env` and the off-chain component connects to it automatically;
-with no local devnet it falls back to a public provider (Blockfrost). You
-never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
+with no local devnet it falls back to a public provider (Demeter's
+Blockfrost port). You never wire this by hand — it follows the presence of
+`INDEXER_URL` in `.env`.
 
 ## Build logs
 
