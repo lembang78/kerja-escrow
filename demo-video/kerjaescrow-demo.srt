@@ -1,0 +1,55 @@
+1
+00:00:00,000 --> 00:00:06,376
+KerjaEscrow. Freelance escrow on Cardano. No middleman, no fee.
+
+2
+00:00:06,676 --> 00:00:18,260
+Freelancers in Indonesia get paid late, or never. KerjaEscrow locks the payment on Cardano first. This is the one-screen app, live on preprod.
+
+3
+00:00:18,560 --> 00:00:29,112
+Two more escrows are prepared first: ten ADA for the refund test, and five ADA, already delivered, for the pause test.
+
+4
+00:00:29,412 --> 00:00:38,500
+Now the main flow. The client locks fifty ADA for the freelancer. The beacon token is the escrow's unique ID.
+
+5
+00:00:38,800 --> 00:00:44,864
+Fifty ADA is now locked at the escrow script. Only delivery can move it.
+
+6
+00:00:45,164 --> 00:00:51,468
+The freelancer finishes the work and marks it delivered, signing with their own wallet.
+
+7
+00:00:51,768 --> 00:00:57,448
+Delivered. But the money has not moved. Only the client can release it.
+
+8
+00:00:57,748 --> 00:01:04,364
+The client approves, and the freelancer claims. One transaction, the exact amount.
+
+9
+00:01:04,664 --> 00:01:10,536
+Claimed. Fifty ADA to the freelancer, nothing to a middleman.
+
+10
+00:01:10,836 --> 00:01:18,892
+If the work never comes, the money refunds itself after the deadline. Ten ADA back to the client.
+
+11
+00:01:19,192 --> 00:01:23,576
+And if something goes wrong, the admin can pause claims.
+
+12
+00:01:23,876 --> 00:01:32,916
+While paused, the claim is rejected. But a pause can never trap the money: the refund path ignores the pause flag.
+
+13
+00:01:33,216 --> 00:01:41,128
+Unpaused, back to live. The delivered escrow is still claimable, and the final balances check out.
+
+14
+00:01:41,428 --> 00:01:55,388
+That is KerjaEscrow. Lock, deliver, claim, refund. Live on Cardano preprod. Code at github dot com slash lembang78 slash kerja escrow.

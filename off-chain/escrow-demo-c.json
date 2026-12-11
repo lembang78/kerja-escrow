@@ -1,0 +1,18 @@
+{
+  "client": "265835b8fd2805bce539aa5f3fe0a382bcb9729633616d5d5b87df18",
+  "freelancer": "3be0447e38a07e4f9d8761c13b6bcc36ae019a4dc7ed9b614291a835",
+  "amount": "5000000",
+  "deadline": 1797069710000,
+  "delivered": false,
+  "escrowId": "5679ed477b6c6798b88fff82711002c50c958964c198168b1994655fe3f6e7b1",
+  "seedUtxo": {
+    "txHash": "5679ed477b6c6798b88fff82711002c50c958964c198168b1994655fe3f6e7b1",
+    "outputIndex": 1
+  },
+  "policyId": "77dc5fcdf32b52721dcd5077039e4ba584cc42b4b88825230b4e43ae",
+  "escrowAddress": "addr_test1wq3tqn7wqcl3u4ek92v6smegne3ev64se3wtr9zkfr8ragqttg2vt",
+  "unit": "77dc5fcdf32b52721dcd5077039e4ba584cc42b4b88825230b4e43ae5679ed477b6c6798b88fff82711002c50c958964c198168b1994655fe3f6e7b1",
+  "clientAddress": "addr_test1qqn9sddcl55qt0898x4970lq5wptewtjjcekzm2atwra7xpqpwnvza7d0ymekf27sr0v5rsl2pq3rpquat35mmp8xezqnqw73n",
+  "freelancerAddress": "addr_test1qqa7q3r78zs8unuasasuzwmtesm2uqv6fhr7mxmpg2g6sd0t7l0vtrdjyufklpqf9mhnv0yklkzws9k22h3wx579vzzsutktcd",
+  "lockTxHash": "2694ca4abb24e601808d1c159f51e17d2164ad88000c7262c443c829b14a7fa2"
+}

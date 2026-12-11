@@ -102,3 +102,31 @@ npx tsx src/cli.ts unpause         # final state unpaused
 With `just` installed these are `just build`,
 `just -f off-chain/Justfile settings-init`, `... lock`, `... deliver`,
 `... claim`, `... refund`, `... pause`, `... unpause`.
+
+## Demo video run (11 Dec 2026, ~17:01–17:16 WIB)
+
+Fresh escrows created for `demo-video/kerjaescrow-demo.mp4` (real CLI flow
+on preprod, captured logs in `demo-video/logs/`; records
+`off-chain/escrow-demo-{a,b,c}.json`):
+
+- Escrow B (refund, 10 ADA, deadline 2026-12-11T10:07:01Z):
+  Lock [`5679ed477b6c6798b88fff82711002c50c958964c198168b1994655fe3f6e7b1`](https://preprod.cardanoscan.io/transaction/5679ed477b6c6798b88fff82711002c50c958964c198168b1994655fe3f6e7b1)
+  → Refund [`698502906e7c051855ece2ac45d2b7ae4e87299991ab58507ff0cd1e92619305`](https://preprod.cardanoscan.io/transaction/698502906e7c051855ece2ac45d2b7ae4e87299991ab58507ff0cd1e92619305)
+  → CLOSED, 10 ADA back to client.
+- Escrow C (pause, 5 ADA, deadline 2026-12-12T10:01:50Z):
+  Lock [`2694ca4abb24e601808d1c159f51e17d2164ad88000c7262c443c829b14a7fa2`](https://preprod.cardanoscan.io/transaction/2694ca4abb24e601808d1c159f51e17d2164ad88000c7262c443c829b14a7fa2)
+  → Deliver [`21c9688141ee410fa4de9233287e098c817b4f48e633eb573f1c9995da7c6e54`](https://preprod.cardanoscan.io/transaction/21c9688141ee410fa4de9233287e098c817b4f48e633eb573f1c9995da7c6e54)
+  → claim while PAUSED rejected by script evaluation (no tx submitted)
+  → left DELIVERED, claimable, pause live.
+- Escrow A (main flow, 50 ADA, deadline 2026-12-12T10:02:32Z):
+  Lock [`64609ffeb0529715c92b345025ebfd85d2afd6656aa79f43b3c8a12e1cd4e8f5`](https://preprod.cardanoscan.io/transaction/64609ffeb0529715c92b345025ebfd85d2afd6656aa79f43b3c8a12e1cd4e8f5)
+  → Deliver [`6ef9420634de901e93b223c90fc4ea195f627ab7b0653e7f252238b4ee5a92b9`](https://preprod.cardanoscan.io/transaction/6ef9420634de901e93b223c90fc4ea195f627ab7b0653e7f252238b4ee5a92b9)
+  → Claim [`a235cd309d9f4b6fc4a5356b654e8645bf021ef09b781ea99c5509ab48b97b9c`](https://preprod.cardanoscan.io/transaction/a235cd309d9f4b6fc4a5356b654e8645bf021ef09b781ea99c5509ab48b97b9c)
+  → CLOSED, 50 ADA to freelancer.
+- Pause propose [`0c5ec1af4b0dbe0a1fc4ae47405b3e24f7f4100a90ed07f0ec3ee8c5166cbc54`](https://preprod.cardanoscan.io/transaction/0c5ec1af4b0dbe0a1fc4ae47405b3e24f7f4100a90ed07f0ec3ee8c5166cbc54),
+  apply [`52554fa7ebba983c1037c9a1a3f0566cdd9f9fa3cc61cc5abda7c173a4784ce2`](https://preprod.cardanoscan.io/transaction/52554fa7ebba983c1037c9a1a3f0566cdd9f9fa3cc61cc5abda7c173a4784ce2);
+  unpause propose [`701ada65d86e8a01ba15ddd6e922b1c1fc9d2bfab5134360bdf9d5e0e4b1e8c5`](https://preprod.cardanoscan.io/transaction/701ada65d86e8a01ba15ddd6e922b1c1fc9d2bfab5134360bdf9d5e0e4b1e8c5),
+  apply [`fa5c60dee9ff8ae63a7cf797d333916abff897e92cd2d9ade49f1be5beb1c7aa`](https://preprod.cardanoscan.io/transaction/fa5c60dee9ff8ae63a7cf797d333916abff897e92cd2d9ade49f1be5beb1c7aa)
+  → final state pause: live (unpaused).
+- Balances after demo run: client 888.220974 tADA (5 ADA still locked in
+  Escrow C), freelancer 9,098.834673 tADA.
